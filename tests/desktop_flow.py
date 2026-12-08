@@ -1,5 +1,6 @@
 """Live Tk flow, exercised under an actual or virtual X display."""
 
+from fractions import Fraction as F
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tkinter as tk
@@ -7,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from framecadence.desktop import Workbench
+from framecadence.conform.project import Project, Reel, Shot
 from framecadence.exchange import load_project, read_reference
 from framecadence.session import Session
 
@@ -44,9 +46,18 @@ class DesktopFlow(unittest.TestCase):
 
         notebook.select(0)
         root.update()
+        bench.go_to.set("19")
+        invoke("Go")
+        pinned = bench.session.source_frame
         bench.roll_delta.set("2")
         invoke("Roll")
         self.assertEqual(int(bench.cuts.item("crossing", "values")[2]), 22)
+        # The reference frame stays on the same side: cursor lands nearest its old slot
+        # and the source window keeps the pinned frame rather than jumping to the cut.
+        self.assertEqual(bench.go_to.get(), "19")
+        self.assertEqual(bench.session.source_frame, pinned)
+        self.assertEqual(bench.session.sample.frame, pinned)
+        invoke("Next cut")
         self.assertEqual(bench.go_to.get(), "22")
         bench.shot_form["speed"].set("3/2")
         invoke("Apply shot")
@@ -82,3 +93,44 @@ class DesktopFlow(unittest.TestCase):
             self.assertEqual(bench.status.get(), "Reference digest verified.")
             self.assertTrue(any(window.winfo_viewable() for window in root.winfo_children()
                                 if isinstance(window, tk.Toplevel)))
+
+    def test_failed_reference_check_leaves_cut_and_both_windows_intact(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        reel = Reel(id="R", label="Reel", fps=F(24), frames=12, palette="amber", seed=1)
+        project = Project(title="Two shots one reel", fps=F(24), reels=(reel,), shots=(
+            Shot(id="left", reel_id="R", start=F(0), length=4, speed=F(1)),
+            Shot(id="right", reel_id="R", start=F(2), length=4, speed=F(1)),
+        ))
+        bench = Workbench(root, Session(project))
+        root.update()
+
+        def invoke(text):
+            button = next(widget for widget in descendants(root)
+                          if widget.winfo_class() == "TButton" and widget.cget("text") == text)
+            button.invoke()
+            root.update()
+
+        bench.go_to.set("2")
+        invoke("Go")
+        pinned = bench.session.source_frame
+        from framecadence.media.pixels import render
+        program_bytes = render(bench.session.project, bench.session.sample)
+        source_reel = bench.session.project.reel(bench.session.sample.reel_id)
+        from framecadence.media.pixels import raster
+        source_bytes = raster(source_reel, pinned)
+        bench.roll_delta.set("3")
+        invoke("Roll")
+        self.assertEqual(bench.session.timeline.cuts, (7,))
+        # A roll that pushes the reference off the left side is refused outright.
+        bench.roll_delta.set("-5")
+        invoke("Roll")
+        self.assertIn("same side", bench.status.get())
+        self.assertEqual(bench.session.timeline.cuts, (7,))
+        self.assertEqual(bench.go_to.get(), "2")
+        self.assertEqual(bench.session.cursor, 2)
+        self.assertEqual(bench.session.source_frame, pinned)
+        # Both review windows keep showing the same rasters; no edit was committed.
+        self.assertEqual(render(bench.session.project, bench.session.sample), program_bytes)
+        self.assertEqual(raster(source_reel, bench.session.source_frame), source_bytes)
+        self.assertEqual(bench.session.sample.frame, pinned)

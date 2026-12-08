@@ -43,6 +43,34 @@ def field_at(reel, unit):
     return Field(frame, unit, remainder - prefix[cell] + 1, parity)
 
 
+def reference_position(timeline, shot_id, reel_id, origin, source_frame):
+    """Nearest same-side program slot still showing a real field of the reference.
+
+    The pinned source film frame counts only when a slot belonging to ``shot_id``
+    on ``reel_id`` carries one of its genuine capture fields: synthetic tail-fill
+    fields and any matching picture seen in the shot on the other side of the cut
+    do not count. Progressive reels match on the slot's own film frame. Returns
+    ``None`` when no qualifying slot remains, otherwise the slot nearest ``origin``
+    (ties go to the earlier slot).
+    """
+    start = timeline.by_shot[shot_id]
+    end = start + timeline.project.shot(shot_id).length
+    matches = []
+    for number in range(start, end):
+        sample = timeline.sample(number)
+        if sample.reel_id != reel_id:
+            continue
+        if sample.fields:
+            if any(not field.synthetic and field.frame == source_frame
+                   for field in sample.fields):
+                matches.append(number)
+        elif sample.frame == source_frame:
+            matches.append(number)
+    if not matches:
+        return None
+    return min(matches, key=lambda number: (abs(number - origin), number))
+
+
 class Timeline:
     def __init__(self, project):
         self.project = project

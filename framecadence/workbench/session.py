@@ -1,7 +1,7 @@
 """Working edit, inspection cursor and file-operation transactions."""
 
 from ..media.exchange import export_reference, load_project, save_project
-from ..conform.mapping import Timeline
+from ..conform.mapping import Timeline, reference_position
 from ..conform.project import put_shot, roll_cut, update_reel, validate
 
 
@@ -49,9 +49,18 @@ class Session:
         self._commit(candidate, self.cursor)
 
     def roll(self, left_id, delta):
+        reference = self.source_frame
+        origin = self.cursor
         candidate = roll_cut(self.project, left_id, delta)
-        start = self.timeline.by_shot[left_id]
-        self._commit(candidate, start + candidate.shot(left_id).length)
+        reel_id = candidate.shot(left_id).reel_id
+        destination = reference_position(Timeline(candidate), left_id, reel_id,
+                                         origin, reference)
+        if destination is None:
+            raise ValueError(
+                "Roll discarded: the pinned source frame is no longer visible on "
+                "the same side of the cut (tail fills and the other side do not count).")
+        self._commit(candidate, destination)
+        self.source_frame = reference
 
     def open(self, path):
         candidate = load_project(path)

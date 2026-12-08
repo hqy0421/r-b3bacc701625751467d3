@@ -357,7 +357,8 @@ class Workbench:
         def update():
             self.session.roll(self.session.sample.shot_id, int(self.roll_delta.get()))
             self.refresh(sync_editors=True)
-        self._perform(update, "Cut rolled. The later right-shot samples stay aligned.")
+        self._perform(update, "Cut rolled. The reference frame stays visible on the "
+                              "same side and the later right-shot samples stay aligned.")
 
     def _allow_discard(self):
         return not self.session.dirty or messagebox.askyesno(
